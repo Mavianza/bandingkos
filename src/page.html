@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Bandingkan biaya kos dan pisahkan kandidat yang masih perlu dikonfirmasi.">
+  <title>BandingKos · Daftar kandidat kos</title>
+  <!-- STYLES -->
+</head>
+<body>
+  <a class="skip" href="#main">Lompat ke daftar</a>
+  <header class="bar"><div class="wrap bar-inner"><strong>Banding<span>Kos</span></strong><span>Catatan pencarian kos</span></div></header>
+  <div id="app" v-cloak>
+    <main id="main" class="wrap" tabindex="-1">
+      <div class="intro">
+        <div><h1>Bandingkan pilihan kos</h1><p>Lihat yang masuk anggaran, yang di luar kriteria, dan yang perlu ditanya lagi.</p></div>
+        <div class="buttons"><button @click="loadExample">Muat contoh</button><button class="primary" @click="openRoom()">Tambah kos</button></div>
+      </div>
+      <p class="notice" id="status" role="status" :data-error="isError">{{ message }}</p>
+      <div class="workspace">
+        <aside class="criteria" aria-labelledby="criteria-title">
+          <h2 id="criteria-title">Kriteria aktif</h2>
+          <form @submit.prevent="applyCriteria" novalidate>
+            <label for="cap">Batas bulanan (Rp)</label>
+            <input id="cap" v-model="criteriaDraft.cap" inputmode="numeric" maxlength="9" required>
+            <label for="audience">Tipe penghuni</label>
+            <select id="audience" v-model="criteriaDraft.audience">
+              <option value="any">Semua tipe</option><option value="putra">Putra atau campur</option><option value="putri">Putri atau campur</option>
+            </select>
+            <label class="check"><input type="checkbox" v-model="criteriaDraft.bathRequired"> Kamar mandi dalam wajib</label>
+            <label class="check"><input type="checkbox" v-model="criteriaDraft.readyRequired"> Wajib tercatat tersedia</label>
+            <label for="as-of">Tanggal acuan</label>
+            <input id="as-of" type="date" v-model="criteriaDraft.asOf" required>
+            <p class="muted">Untuk syarat tersedia, catatan cek berlaku sampai 7 hari.</p>
+            <button class="primary" type="submit">Terapkan kriteria</button>
+          </form>
+        </aside>
+        <section class="board" aria-labelledby="rooms-title">
+          <header class="board-head">
+            <h2 id="rooms-title">Daftar kandidat</h2>
+            <p id="active-cap">Batas {{ rupiah(plan.criteria.cap) }}/bulan</p>
+          </header>
+          <div class="filters" aria-label="Saring kandidat menurut hasil">
+            <button v-for="option in filters" :key="option.key" type="button" :aria-pressed="filter === option.key" @click="filter = option.key">
+              {{ option.label }} <span>{{ counts[option.key] }}</span>
+            </button>
+          </div>
+          <p v-if="!visible.length" class="empty" id="empty">
+            {{ plan.rooms.length ? "Tidak ada kandidat dengan hasil ini. Pilih filter lain." : "Belum ada kandidat. Tambahkan kos atau muat contoh fiktif." }}
+          </p>
+          <div v-else class="list">
+            <article v-for="entry in visible" class="room" :key="entry.room.id" :data-state="entry.state">
+              <div class="room-title">
+                <div><h3>{{ entry.room.name }}</h3><p v-if="entry.room.area" class="muted">{{ entry.room.area }}</p></div>
+                <span class="state" :data-state="entry.state">{{ statusLabels[entry.state] }}</span>
+              </div>
+              <dl class="costs">
+                <div><dt>Biaya bulanan</dt><dd>{{ entry.monthly !== null ? rupiah(entry.monthly) : entry.lower ? 'Min. ' + rupiah(entry.lower) : 'Belum lengkap' }}</dd></div>
+                <div><dt>Dana bulan pertama</dt><dd>{{ entry.initial !== null ? rupiah(entry.initial) : 'Belum lengkap' }}</dd></div>
+              </dl>
+              <p class="meta">{{ types[entry.room.type] }} · KM {{ baths[entry.room.bath].toLowerCase() }} · {{ availability[entry.room.availability] }}<span v-if="entry.room.checked"> · Cek {{ entry.room.checked }}</span></p>
+              <ul v-if="entry.failures.length || entry.missing.length" class="reason">
+                <li v-for="reason in [...entry.failures, ...entry.missing]" :key="reason">{{ reason }}</li>
+              </ul>
+              <p class="note" v-if="entry.room.notes">{{ entry.room.notes }}</p>
+              <button class="edit" :aria-label="'Ubah ' + entry.room.name" @click="openRoom(entry.room)">Ubah</button>
+            </article>
+          </div>
+          <footer class="files">
+            <div class="buttons">
+              <button :disabled="!plan.rooms.length" @click="exportCsv">Unduh CSV</button>
+              <button @click="exportJson">Simpan JSON</button>
+              <button :disabled="importing" @click="$refs.file.click()">Buka JSON</button>
+            </div>
+            <input ref="file" id="file" type="file" accept=".json,application/json" @change="importJson" hidden>
+            <p class="muted">{{ storage }}</p>
+          </footer>
+        </section>
+      </div>
+    </main>
+    <dialog ref="dialog" aria-labelledby="room-heading">
+      <form @submit.prevent="saveRoom" novalidate>
+        <h2 id="room-heading">{{ editing ? "Ubah kandidat" : "Tambah kandidat" }}</h2>
+        <div class="fields">
+          <div><label for="name">Nama kos</label><input id="name" v-model="roomDraft.name" maxlength="48" autofocus required></div>
+          <div><label for="area">Area</label><input id="area" v-model="roomDraft.area" maxlength="50"></div>
+          <div><label for="rent">Sewa bulanan (Rp)</label><input id="rent" v-model="roomDraft.rent" inputmode="numeric" maxlength="9"></div>
+          <div><label for="fees">Tambahan bulanan (Rp)</label><input id="fees" v-model="roomDraft.fees" inputmode="numeric" maxlength="9"></div>
+          <div><label for="deposit">Dana satu kali (Rp)</label><input id="deposit" v-model="roomDraft.deposit" inputmode="numeric" maxlength="9"></div>
+          <div><label for="type">Tipe kos</label><select id="type" v-model="roomDraft.type"><option v-for="(label,key) in types" :key="key" :value="key">{{ label }}</option></select></div>
+          <div><label for="bath">Kamar mandi</label><select id="bath" v-model="roomDraft.bath"><option v-for="(label,key) in baths" :key="key" :value="key">{{ label }}</option></select></div>
+          <div><label for="availability">Ketersediaan</label><select id="availability" v-model="roomDraft.availability"><option v-for="(label,key) in availability" :key="key" :value="key">{{ label }}</option></select></div>
+          <div><label for="checked">Tanggal cek</label><input id="checked" type="date" v-model="roomDraft.checked"></div>
+          <div><label for="notes">Catatan singkat</label><input id="notes" v-model="roomDraft.notes" maxlength="160"></div>
+        </div>
+        <p class="muted">Kosongkan nominal yang belum diketahui. Isi 0 jika biaya tambahan atau dana satu kali sudah dipastikan nol.</p>
+        <p v-if="roomError" id="room-error" role="alert" class="notice" data-error="true">{{ roomError }}</p>
+        <div class="dialog-actions">
+          <button v-if="editing" type="button" class="danger" @click="removeRoom">Hapus kandidat</button>
+          <div class="buttons"><button type="button" @click="$refs.dialog.close()">Batal</button><button class="primary" type="submit">Simpan kandidat</button></div>
+        </div>
+      </form>
+    </dialog>
+  </div>
+  <noscript><p class="wrap notice">Aktifkan JavaScript untuk menjalankan BandingKos.</p></noscript>
+  <!-- SCRIPTS -->
+</body>
+</html>
